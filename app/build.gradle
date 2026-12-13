@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+// 版本号随构建次数自动递增，计数存在根目录 version.properties
+def vFile = rootProject.file('version.properties')
+def vProps = new Properties()
+if (vFile.exists()) {
+    vFile.withInputStream { vProps.load(it) }
+}
+def buildNo = (vProps.getProperty('build', '6')).toInteger()
+
+android {
+    namespace 'com.handmade.hp2721'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.handmade.hp2721"
+        minSdk 23
+        targetSdk 35
+        versionCode buildNo
+        versionName "1.${buildNo}"
+        resValue "string", "build_version", "v1.${buildNo}"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+// 打包成功后计数 +1，下一次构建自动升版
+tasks.whenTaskAdded { t ->
+    if (t.name == 'assembleDebug' || t.name == 'assembleRelease') {
+        t.doLast {
+            def cur = (vProps.getProperty('build', '6')).toInteger()
+            def next = cur + 1
+            vProps.setProperty('build', next.toString())
+            vFile.withWriter { w -> vProps.store(w, '成功构建计数，每次 assemble 自动 +1') }
+            println "本次打包 v1.${cur}，下次构建为 v1.${next}"
+        }
+    }
+}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="120dp">
+
+    <ImageView
+        android:id="@+id/thumb"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#111C2E"
+        android:scaleType="centerCrop"
+        android:contentDescription="缩略图" />
+
+    <TextView
+        android:id="@+id/mark"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="@drawable/check_off"
+        android:gravity="center"
+        android:text=""
+        android:textColor="#0B1220"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+</FrameLayout>
