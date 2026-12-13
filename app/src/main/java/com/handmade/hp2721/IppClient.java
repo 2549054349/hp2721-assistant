@@ -134,7 +134,15 @@ public class IppClient {
         // 0x0400 多半是打印机不认 copies / print-color-mode / media 里的某个属性。
         // 但重发前必须确认它没有真的收下，否则会重复出纸。
         if (status == 0x0400 && opt != null) {
-            if (jobName != null && jobInQueue(ip, path, jobName)) {
+            boolean inQueue;
+            try {
+                inQueue = jobName != null && jobInQueue(ip, path, jobName);
+            } catch (Exception e) {
+                // 查不到队列 ≠ 打印机没收到。这种情况下重发就会重复出纸，宁可报错让用户看一眼。
+                throw new IllegalStateException("打印机回了「参数不支持」，但查队列失败（"
+                        + e.getMessage() + "）。为避免重复出纸没有重发，请看一眼打印机面板");
+            }
+            if (inQueue) {
                 return "已提交（打印机不认部分参数，但任务已收下）";
             }
             resp = post("http://" + ip + ":631" + path,
@@ -145,7 +153,13 @@ public class IppClient {
             // 服务器端错误。HP 固件有个常见毛病：作业已经收进队列开始打了，
             // 响应里却回 server-error-busy(0x0507)。这里绝对不能重发，否则重复出纸。
             // 所以回查一次待处理队列，看我们的任务在不在。
-            if (jobName != null && jobInQueue(ip, path, jobName)) {
+            boolean inQueue = false;
+            try {
+                inQueue = jobName != null && jobInQueue(ip, path, jobName);
+            } catch (Exception ignored) {
+                // 查不到也不影响结论：这里本来就不会重发
+            }
+            if (inQueue) {
                 return "打印机回了「忙」，但任务已在队列里，正在出纸";
             }
             throw new IllegalStateException("打印机回 0x" + Integer.toHexString(status)
@@ -195,8 +209,8 @@ public class IppClient {
         return o.toByteArray();
     }
 
-    /** Get-Jobs：确认某个 job-name 是不是已经在打印机队列里 */
-    public boolean jobInQueue(String ip, String path, String jobName) {
+    /** Get-Jobs：确认某个 job-name 是不是已经在打印机队列里。查询失败会抛出，不返回「空队列」 */
+    public boolean jobInQueue(String ip, String path, String jobName) throws Exception {
         for (Job j : listJobs(ip, path)) {
             if (j.name != null && !j.name.isEmpty() && (j.name.equals(jobName)
                     || j.name.contains(jobName)
@@ -205,34 +219,34 @@ public class IppClient {
         return false;
     }
 
-    /** 列出打印机当前未完成的任务 */
-    public List<Job> listJobs(String ip, String path) {
+    /** 列出打印机当前未完成的任务。网络/IPP 出错时抛异常，不要静默返回空表 */
+    public List<Job> listJobs(String ip, String path) throws Exception {
         List<Job> out = new ArrayList<>();
-        try {
-            byte[] req = build(OP_GET_JOBS, uri(ip, path), null, null, null, null);
-            byte[] resp = post("http://" + ip + ":631" + path, req);
-            if (status(resp) >= 0x0400) return out;
-            Map<String, List<String>> m = parse(resp);
-            List<String> ids = m.get("job-id");
-            List<String> names = m.get("job-name");
-            List<String> states = m.get("job-state");
-            if (ids == null) return out;
-            for (int i = 0; i < ids.size(); i++) {
-                Job j = new Job();
+        byte[] req = build(OP_GET_JOBS, uri(ip, path), null, null, null, null);
+        byte[] resp = post("http://" + ip + ":631" + path, req);
+        int st = status(resp);
+        if (st >= 0x0400) {
+            throw new IllegalStateException("查询队列返回 0x" + Integer.toHexString(st));
+        }
+        Map<String, List<String>> m = parse(resp);
+        List<String> ids = m.get("job-id");
+        List<String> names = m.get("job-name");
+        List<String> states = m.get("job-state");
+        if (ids == null) return out;
+        for (int i = 0; i < ids.size(); i++) {
+            Job j = new Job();
+            try {
+                j.id = Integer.parseInt(ids.get(i));
+            } catch (Exception ignored) {
+            }
+            if (names != null && i < names.size()) j.name = names.get(i);
+            if (states != null && i < states.size()) {
                 try {
-                    j.id = Integer.parseInt(ids.get(i));
+                    j.state = Integer.parseInt(states.get(i));
                 } catch (Exception ignored) {
                 }
-                if (names != null && i < names.size()) j.name = names.get(i);
-                if (states != null && i < states.size()) {
-                    try {
-                        j.state = Integer.parseInt(states.get(i));
-                    } catch (Exception ignored) {
-                    }
-                }
-                out.add(j);
             }
-        } catch (Exception ignored) {
+            out.add(j);
         }
         return out;
     }

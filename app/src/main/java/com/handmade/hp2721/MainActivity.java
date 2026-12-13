@@ -2,7 +2,6 @@ package com.handmade.hp2721;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -46,6 +45,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_DOC = 1002;
     private static final int REQ_SETUP = 1004;
     private static final int REQ_SETUP_DOC = 1005;
+    private static final int REQ_PICK_FALLBACK = 1006;
     private static final int REQ_PERM = 2001;
 
     private EditText ipInput;
@@ -257,11 +257,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     statusText.setText(msg);
                     statusText.setTextColor(0xFFF87171);
-                    new AlertDialog.Builder(this)
-                            .setTitle("打印机队列")
-                            .setMessage(msg)
-                            .setPositiveButton("知道了", null)
-                            .show();
+                    showNotice("打印机队列", msg);
                 });
             }
         });
@@ -508,6 +504,10 @@ public class MainActivity extends Activity {
 
     private void doCancel(final IppClient.Job j, final String path) {
         final String ip = ip();
+        if (ip == null) {
+            toast("先填打印机 IP");
+            return;
+        }
         netPool.execute(() -> {
             try {
                 final String r = ipp.cancelJob(ip, path, j.id);
@@ -569,8 +569,18 @@ public class MainActivity extends Activity {
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             pickImage();
         } else {
-            toast("没有读图权限，就只能用系统文件选择器");
+            toast("没有读图权限，改用系统文件选择器");
+            pickImagesFallback();
         }
+    }
+
+    /** 没给相册权限时的退路：系统文件选择器不需要任何权限，选完照样能打印 */
+    private void pickImagesFallback() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("image/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(i, REQ_PICK_FALLBACK);
     }
 
     private void pickDocument() {
@@ -589,6 +599,21 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_PICK_MULTI) {
             ArrayList<String> uris = data.getStringArrayListExtra("uris");
             if (uris == null || uris.isEmpty()) return;
+            startActivityForResult(PrintSetupActivity.forImages(this, uris), REQ_SETUP);
+            return;
+        }
+
+        if (requestCode == REQ_PICK_FALLBACK) {
+            ArrayList<String> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int k = 0; k < data.getClipData().getItemCount(); k++) {
+                    Uri u = data.getClipData().getItemAt(k).getUri();
+                    if (u != null) uris.add(u.toString());
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData().toString());
+            }
+            if (uris.isEmpty()) return;
             startActivityForResult(PrintSetupActivity.forImages(this, uris), REQ_SETUP);
             return;
         }
@@ -895,6 +920,11 @@ public class MainActivity extends Activity {
                 scanning = false;
                 scanInfo.setText(message);
                 scanInfo.setTextColor(0xFFF87171);
+                // 上一次的扫描结果还在手上：失败后不能把「保存/分享」一起锁死，
+                // 否则用户扫失败一次就再也存不了上一张
+                boolean hasOld = lastScan != null;
+                saveBtn.setEnabled(hasOld);
+                shareBtn.setEnabled(hasOld);
             }
         });
     }
@@ -963,17 +993,29 @@ public class MainActivity extends Activity {
     }
 
     private void shareScan() {
-        if (lastScan == null) return;
-        try {
-            Uri uri = lastSaved != null ? lastSaved : saveToGallery(lastScan);
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("image/jpeg");
-            send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(send, "分享扫描件"));
-        } catch (Exception e) {
-            toast("分享失败：" + e.getMessage());
-        }
+        final byte[] data = lastScan;
+        if (data == null) return;
+        // 写相册是磁盘 IO，扫描件通常几 MB，不能放在界面线程里做
+        final Uri known = lastSaved;
+        toast("正在准备分享…");
+        pool.execute(() -> {
+            try {
+                final Uri uri = known != null ? known : saveToGallery(data);
+                runOnUiThread(() -> {
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("image/jpeg");
+                        send.putExtra(Intent.EXTRA_STREAM, uri);
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(send, "分享扫描件"));
+                    } catch (Exception e) {
+                        toast("分享失败：" + e.getMessage());
+                    }
+                });
+            } catch (final Exception e) {
+                runOnUiThread(() -> toast("分享失败：" + e.getMessage()));
+            }
+        });
     }
 
     // ---------------- 工具 ----------------
@@ -1009,10 +1051,65 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        pool.shutdownNow();
         netPool.shutdownNow();
+        // 网络线程池不关的话，旋转屏/重建后会一直留着旧界面
+        if (client != null) client.shutdown();
     }
 
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+    }
+
+    /** 自绘提示框：和队列面板同一套深色样式，不用系统那套白底 AlertDialog */
+    private void showNotice(String title, String msg) {
+        if (uiGone()) return;
+        float density = getResources().getDisplayMetrics().density;
+        final Dialog d = new Dialog(this, R.style.QueueDialog);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.sheet_bg);
+        box.setPadding(Math.round(20 * density), Math.round(20 * density),
+                Math.round(20 * density), Math.round(14 * density));
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(0xFFE2E8F0);
+        t.setTextSize(16);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        box.addView(t);
+
+        TextView m = new TextView(this);
+        m.setText(msg);
+        m.setTextColor(0xFF9FB0C8);
+        m.setTextSize(13);
+        int gap = Math.round(8 * density);
+        m.setPadding(0, gap, 0, Math.round(16 * density));
+        box.addView(m);
+
+        TextView ok = new TextView(this);
+        ok.setText("知道了");
+        ok.setTextColor(0xFF0B1220);
+        ok.setTextSize(14);
+        ok.setGravity(Gravity.CENTER);
+        ok.setPadding(0, Math.round(11 * density), 0, Math.round(11 * density));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFF22D3EE);
+        bg.setCornerRadius(14 * density);
+        ok.setBackground(bg);
+        ok.setOnClickListener(v -> d.dismiss());
+        box.addView(ok, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        d.setContentView(box);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            int width = getResources().getDisplayMetrics().widthPixels - Math.round(64 * density);
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+        }
     }
 }

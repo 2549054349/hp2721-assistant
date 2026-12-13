@@ -1,12 +1,15 @@
 plugins { id 'com.android.application' }
 
-// 版本号随构建次数自动递增，计数存在根目录 version.properties
+// 版本规则：versionName 每次改动 +0.1，满 .9 进位（1.9 → 2.0）；
+// versionCode = 主×10+次，和小版本号一一对应，方便核对
 def vFile = rootProject.file('version.properties')
 def vProps = new Properties()
 if (vFile.exists()) {
     vFile.withInputStream { vProps.load(it) }
 }
-def buildNo = (vProps.getProperty('build', '6')).toInteger()
+def vCode = (vProps.getProperty('code', '22')).toInteger()
+def vName = vProps.getProperty('name', '2.2')
+def bumped = false
 
 android {
     namespace 'com.handmade.hp2721'
@@ -16,9 +19,9 @@ android {
         applicationId "com.handmade.hp2721"
         minSdk 23
         targetSdk 35
-        versionCode buildNo
-        versionName "1.${buildNo}"
-        resValue "string", "build_version", "v1.${buildNo}"
+        versionCode vCode
+        versionName vName
+        resValue "string", "build_version", "v${vName}"
     }
 
     compileOptions {
@@ -27,15 +30,24 @@ android {
     }
 }
 
-// 打包成功后计数 +1，下一次构建自动升版
-tasks.whenTaskAdded { t ->
-    if (t.name == 'assembleDebug' || t.name == 'assembleRelease') {
-        t.doLast {
-            def cur = (vProps.getProperty('build', '6')).toInteger()
-            def next = cur + 1
-            vProps.setProperty('build', next.toString())
-            vFile.withWriter { w -> vProps.store(w, '成功构建计数，每次 assemble 自动 +1') }
-            println "本次打包 v1.${cur}，下次构建为 v1.${next}"
+// 每出一次包算一个版本：versionName +0.1，versionCode +1
+tasks.matching { it.name == 'packageDebug' || it.name == 'packageRelease' }.all { t ->
+    t.doLast {
+        if (bumped) return
+        bumped = true
+        def parts = vName.split("\\.")
+        int major = Integer.parseInt(parts[0])
+        int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0
+        minor++
+        if (minor > 9) {
+            minor = 0
+            major++
         }
+        def nextCode = vCode + 1
+        def nextName = "${major}.${minor}"
+        vProps.setProperty('code', nextCode.toString())
+        vProps.setProperty('name', nextName)
+        vFile.withWriter { w -> vProps.store(w, '每次改动 +0.1，满 .9 进位；code = 主×10+次，每次 +1') }
+        println "本次出包 v${vName}（code ${vCode}），下次为 v${nextName}（code ${nextCode}）"
     }
 }

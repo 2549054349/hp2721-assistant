@@ -125,15 +125,8 @@ public class ImagePickerActivity extends Activity {
     private Bitmap thumbnail(Photo p) {
         Bitmap b = cache.get(p.id);
         if (b != null) return b;
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                b = getContentResolver().loadThumbnail(p.uri, new Size(300, 300), null);
-            } else {
-                b = MediaStore.Images.Thumbnails.getThumbnail(getContentResolver(), p.id,
-                        MediaStore.Images.Thumbnails.MINI_KIND, null);
-            }
-        } catch (Exception ignored) {
-        }
+        // 不裁剪：loadThumbnail(Size(300,300)) 会把竖图裁成方块
+        b = Thumbs.load(this, p.uri.toString(), 360);
         if (b == null) {
             try (InputStream in = getContentResolver().openInputStream(p.uri)) {
                 BitmapFactory.Options o = new BitmapFactory.Options();

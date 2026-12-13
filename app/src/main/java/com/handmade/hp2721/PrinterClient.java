@@ -46,6 +46,11 @@ public class PrinterClient {
         this.ctx = ctx.getApplicationContext();
     }
 
+    /** 界面销毁时调用，别让单线程池一直活着 */
+    public void shutdown() {
+        pool.shutdownNow();
+    }
+
     // ---------------- 自动发现 ----------------
 
     public void discover(final Callback<List<String>> cb) {
@@ -56,11 +61,19 @@ public class PrinterClient {
         }
         final List<String> found = new ArrayList<>();
         final boolean[] replied = {false};
+        // 发现结束必须主动停掉，否则每点一次「自动发现」就多留两个监听器
+        final List<DiscListener> lives = new ArrayList<>();
 
         final Runnable finish = () -> {
             synchronized (replied) {
                 if (replied[0]) return;
                 replied[0] = true;
+            }
+            for (DiscListener l : lives) {
+                try {
+                    nsd.stopServiceDiscovery(l);
+                } catch (Exception ignored) {
+                }
             }
             main.post(() -> {
                 if (found.isEmpty()) {
@@ -80,11 +93,13 @@ public class PrinterClient {
         } catch (Exception e) {
             Log.w(TAG, "uscan 发现失败", e);
         }
+        lives.add(uscan);
         try {
             nsd.discoverServices("_ipp._tcp", NsdManager.PROTOCOL_DNS_SD, ipp);
         } catch (Exception e) {
             Log.w(TAG, "ipp 发现失败", e);
         }
+        lives.add(ipp);
 
         // 最多等 4.5 秒，有多少算多少
         main.postDelayed(finish::run, 4500);

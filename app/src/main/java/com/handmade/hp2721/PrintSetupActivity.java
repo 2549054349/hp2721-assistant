@@ -65,6 +65,7 @@ public class PrintSetupActivity extends Activity {
     private boolean isDoc;
     private int cols = 3;
     private int cellSize;
+    private int cellH;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,6 +96,8 @@ public class PrintSetupActivity extends Activity {
             cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
             grid.setNumColumns(cols);
             cellSize = calcCell(cols);
+            // 作业纸是竖版 A4（约 1:1.41），格子做成竖长条才放得下整页
+            cellH = Math.round(cellSize * 1.4f);
             grid.setAdapter(new SheetAdapter());
             grid.setOnItemClickListener((p, v, pos, id) -> toggle(pos));
             refreshHint();
@@ -161,21 +164,8 @@ public class PrintSetupActivity extends Activity {
     private Bitmap thumb(String s) {
         Bitmap b = cache.get(s);
         if (b != null) return b;
-        Uri uri = Uri.parse(s);
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                b = getContentResolver().loadThumbnail(uri, new Size(400, 400), null);
-            }
-        } catch (Exception ignored) {
-        }
-        if (b == null) {
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inSampleSize = 6;
-                b = BitmapFactory.decodeStream(in, null, o);
-            } catch (Exception ignored) {
-            }
-        }
+        // 不用 loadThumbnail：它会按 400×400 方框裁掉两端，竖版作业纸只剩上半天
+        b = Thumbs.load(this, s, 720);
         if (b != null) cache.put(s, b);
         return b;
     }
@@ -202,7 +192,7 @@ public class PrintSetupActivity extends Activity {
             if (v == null) {
                 v = getLayoutInflater().inflate(R.layout.item_sheet, parent, false);
             }
-            v.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cellSize));
+            v.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cellH));
 
             final String s = uris.get(position);
             ImageView img = v.findViewById(R.id.thumb);
