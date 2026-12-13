@@ -92,7 +92,7 @@
                         android:layout_height="46dp"
                         android:layout_weight="1"
                         android:background="@drawable/input_bg"
-                        android:hint="打印机 IP，如 192.168.1.20"
+                        android:hint="打印机 IP，如 192.168.1.20（留空自动搜索）"
                         android:textColorHint="#5B6B85"
                         android:textColor="#E2E8F0"
                         android:textSize="14sp"

@@ -90,11 +90,23 @@ public class IppClient {
 
     /** 查打印机能力：机型、状态、支持的文档格式 */
     public Info probe(String ip) throws Exception {
+        return probe(ip, 5000, 90000);
+    }
+
+    /**
+     * 快速确认「上次用的那台」还在不在：给启动自检用。
+     * 超时压到 1.2 秒连接、2.5 秒读，不通就尽快返回，不让人干等 90 秒。
+     */
+    public Info quickProbe(String ip) throws Exception {
+        return probe(ip, 1200, 2500);
+    }
+
+    private Info probe(String ip, int connectMs, int readMs) throws Exception {
         Exception last = null;
         for (String path : PATHS) {
             try {
                 byte[] req = build(OP_GET_ATTRS, uri(ip, path), null, null, null, null);
-                byte[] resp = post("http://" + ip + ":631" + path, req);
+                byte[] resp = post("http://" + ip + ":631" + path, req, connectMs, readMs);
                 int status = status(resp);
                 if (status >= 0x0400) continue;
                 Map<String, List<String>> m = parse(resp);
@@ -320,10 +332,14 @@ public class IppClient {
     // ---------------- HTTP ----------------
 
     private static byte[] post(String url, byte[] payload) throws Exception {
+        return post(url, payload, 5000, 90000);
+    }
+
+    private static byte[] post(String url, byte[] payload, int connectMs, int readMs) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
-            c.setConnectTimeout(5000);
-            c.setReadTimeout(90000);
+            c.setConnectTimeout(connectMs);
+            c.setReadTimeout(readMs);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/ipp");

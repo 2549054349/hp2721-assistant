@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -47,6 +48,12 @@ public class MainActivity extends Activity {
     private static final int REQ_SETUP_DOC = 1005;
     private static final int REQ_PICK_FALLBACK = 1006;
     private static final int REQ_PERM = 2001;
+
+    /** 上次用的打印机 IP 存在这里，退出不清，下次进来先拿它自检 */
+    private static final String PREFS = "hp2721";
+    private static final String KEY_LAST_IP = "last_ip";
+
+    private SharedPreferences prefs;
 
     private EditText ipInput;
     private TextView statusText;
@@ -154,6 +161,58 @@ public class MainActivity extends Activity {
 
         saveBtn.setEnabled(false);
         shareBtn.setEnabled(false);
+
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String lastIp = prefs.getString(KEY_LAST_IP, "");
+        if (lastIp != null && !lastIp.trim().isEmpty()) {
+            ipInput.setText(lastIp.trim());   // 退出时没删，先原样填回来
+        }
+        // 进来就自检：上次的 IP 还能用就直接用，不通再去自动搜索
+        ipInput.post(this::checkLastIp);
+    }
+
+    /** 启动自检：上次的 IP 先快速探一下，能用就不搜；不能用/没记录就自动发现 */
+    private void checkLastIp() {
+        final String saved = ip();
+        if (saved == null) {
+            statusText.setText("还没有记录打印机，正在同一 Wi-Fi 下自动搜索…");
+            statusText.setTextColor(0xFF94A3B8);
+            discover();
+            return;
+        }
+        statusText.setText("正在检查上次的打印机 " + saved + " …");
+        statusText.setTextColor(0xFF94A3B8);
+        pool.execute(() -> {
+            IppClient.Info info = null;
+            try {
+                info = ipp.quickProbe(saved);
+            } catch (Exception ignored) {
+                // 不通就走下面的自动搜索
+            }
+            final IppClient.Info fi = info;
+            runOnUiThread(() -> {
+                if (fi != null) {
+                    printerInfo = fi;
+                    statusText.setText("已连上上次的打印机 · " + fi.describe());
+                    statusText.setTextColor(0xFF34D399);
+                } else {
+                    statusText.setText("上次的 IP " + saved + " 不通，正在自动搜索…");
+                    statusText.setTextColor(0xFFF87171);
+                    discover();
+                }
+            });
+        });
+    }
+
+    private void saveLastIp(String s) {
+        if (s == null || s.trim().isEmpty()) return;
+        prefs.edit().putString(KEY_LAST_IP, s.trim()).apply();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveLastIp(ip());   // 退出/切后台时记住当前 IP，下次进来直接沿用
     }
 
     private String ip() {
@@ -175,6 +234,7 @@ public class MainActivity extends Activity {
             try {
                 final IppClient.Info info = ipp.probe(ip);
                 printerInfo = info;
+                saveLastIp(ip);          // 连通了就记住，下次进来直接拿它自检
                 runOnUiThread(() -> {
                     statusText.setText("已直连 · " + info.describe());
                     statusText.setTextColor(0xFF34D399);
@@ -527,15 +587,19 @@ public class MainActivity extends Activity {
         client.discover(new PrinterClient.Callback<List<String>>() {
             @Override
             public void onResult(List<String> value) {
-                ipInput.setText(value.get(0));
-                statusText.setText("发现 " + value.size() + " 台设备，已填入 " + value.get(0));
+                String found = value.get(0);
+                ipInput.setText(found);
+                saveLastIp(found);          // 搜到就记住，下次进来直接自检这台
+                statusText.setText("发现 " + value.size() + " 台设备，已填入 " + found);
                 statusText.setTextColor(0xFF34D399);
                 connect();
             }
 
             @Override
             public void onError(String message) {
-                statusText.setText(message);
+                String cur = ip();
+                statusText.setText(cur == null ? message
+                        : message + "\n输入框里还留着上次的 " + cur + "，可以点「连接」再试一次");
                 statusText.setTextColor(0xFFF87171);
             }
         });
